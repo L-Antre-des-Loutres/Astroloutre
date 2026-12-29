@@ -3,10 +3,11 @@ import {mcHeadsBodyUrl} from "../../../formater/JoueurFormater";
 
 interface Props {
     texture: string | null;
+    cape?: string | null;
     playername: string;
 }
 
-const {texture, playername} = Astro.props;
+const {texture, cape = null, playername} = Astro.props;
 const fallback = mcHeadsBodyUrl(playername, 128);
 const alt = `Avatar de ${playername}`;
 ---
@@ -19,6 +20,7 @@ const alt = `Avatar de ${playername}`;
         width="220"
         height="380"
         data-skin={texture}
+        data-cape={cape}
         data-fallback={fallback}
         data-alt={alt}
         aria-label={alt}
@@ -78,6 +80,12 @@ const alt = `Avatar de ${playername}`;
                     v.dispose();
                     showFallback(canvas);
                 });
+                // Une cape illisible ne doit pas empêcher d'afficher le skin
+                if (canvas.dataset.cape) {
+                    viewer.loadCape(canvas.dataset.cape).catch((e: unknown) => {
+                        console.warn("skinview3d: cape illisible", e);
+                    });
+                }
             } catch (e) {
                 console.warn("skinview3d: initialisation impossible", e);
                 viewer?.dispose();

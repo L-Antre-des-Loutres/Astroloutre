@@ -9,7 +9,7 @@ import TransitionSection from "../../../components/sections/common/transitions/T
 import {formatMinecraftPlayTime} from "../../../formater/MinecraftPlayTimeFormater";
 import PokemonTeams from "../../../components/sections/joueurs/PokemonTeams.astro";
 import SkinViewer3D from "../../../components/sections/joueurs/SkinViewer3D.astro";
-import {fetchSkinDataUrl} from "../../../utils/skinTexture";
+import {fetchCapeDataUrl, fetchSkinDataUrl} from "../../../utils/skinTexture";
 
 import {ApiFetcher} from "../../../utils/API/apiFetcher";
 import type {PlayerStatsType, PlayerType} from "../../../types/PlayerType.ts";
@@ -21,6 +21,8 @@ const joueur: PlayerType | undefined = Astro.props.joueur;
 const allRelatedPbIds: string[] = Astro.props.allRelatedPbIds || [];
 const playtime = Astro.props.playtime || 0;
 const skinTexture = joueur ? await fetchSkinDataUrl(joueur) : null;
+// Sans skin 3D, l'image de repli ne peut pas afficher la cape
+const capeTexture = joueur && skinTexture ? await fetchCapeDataUrl(joueur) : null;
 
 // Génération des pages statiques
 export async function getStaticPaths() {
@@ -114,7 +116,7 @@ if (!joueur || !joueur.discord_user) {
         <div class="profile-container">
             <div class="profile-details">
                 <div class="avatar">
-                    <SkinViewer3D texture={skinTexture} playername={joueur.playername} />
+                    <SkinViewer3D texture={skinTexture} cape={capeTexture} playername={joueur.playername} />
                 </div>
 
                 {/* Colonne 2 : Informations */}
