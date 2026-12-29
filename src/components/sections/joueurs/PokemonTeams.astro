@@ -1,51 +1,52 @@
 ---
 import { formatPokemonName } from "../../../formater/PokemonNameFormater.ts";
 import { showdownApiGetPkmArt } from "../../../utils/showdownApiGetPkmArt.ts";
-import { fixEncoding } from "../../../utils/fixEncoder.ts";
 import { UUIDToPseudo } from "../../../utils/UUIDToPseudo.ts";
 import { CapitalLetter } from "../../../formater/CapitalLetter.ts";
-import { slugify } from "../../../formater/JoueurFormater.ts";
+import { isMinecraftPlayer, playerPageHref, slugify } from "../../../formater/JoueurFormater.ts";
 import {ApiFetcher} from "../../../utils/API/apiFetcher";
-import {CAPTURED_POKEMONS, POKEMON_PLAYERS, SERVERS} from "../../../utils/constantes";
+import {COBBLEMON_POKEMON, PLAYERS} from "../../../utils/constantes";
+import type {CobblemonPokemonType} from "../../../types/CobblemonPokemonType";
+import type {PlayerType} from "../../../types/PlayerType";
 
-// Type Pokemon (correspondant à captured_pokemons dans PB)
-type Pokemon = {
-    id: string;
-    pokemon_name: string;
-    form: string;
-    gender: string;
-    nickname: string;
-    level: number;
-    pokemon_uuid: string;
-    original_owner_uuid: string;
-    is_shiny: boolean;
-};
-
-// Type Team (correspondant à pokemon_players dans PB)
 type PokemonTeam = {
-    id: string;
-    server: string;
-    player_uuid: string;
-    party: string[];
-    expand?: {
-        server?: {
-            name: string;
-        };
-        party?: Pokemon[];
-    };
+    serverName?: string;
+    party: CobblemonPokemonType[];
 };
 
 const { uuid } = Astro.props;
 
-// Récupération des données des équipes Pokémon via PocketBase
-let pokemonTeams: PokemonTeam[] = [];
-try {
-    pokemonTeams = await ApiFetcher.getAllRecords<PokemonTeam>(POKEMON_PLAYERS, {
-        filter: `player_uuid = "${uuid}"`,
-        expand: 'server,party'
-    });
-} catch (error) {
-    console.error("Error fetching Pokemon teams data from PocketBase:", error);
+// Pokémon de l'équipe du joueur (sans ceux du PC), tous serveurs confondus
+const partyPokemons = await ApiFetcher.getAllRecords<CobblemonPokemonType>(COBBLEMON_POKEMON, {
+    filter: `player.account_id = "${uuid}" && location = "party"`,
+    sort: 'server.name,slot',
+    expand: 'server',
+});
+
+// Une équipe par serveur
+const teamsByServer = new Map<string, PokemonTeam>();
+partyPokemons.forEach(pkm => {
+    const team = teamsByServer.get(pkm.server) ?? { serverName: pkm.expand?.server?.name, party: [] };
+    team.party.push(pkm);
+    teamsByServer.set(pkm.server, team);
+});
+const pokemonTeams = [...teamsByServer.values()];
+
+// Premiers dresseurs : on les cherche par UUID parmi les joueurs du site, car leur page garde le pseudo
+// enregistré même s'ils en ont changé. Sans page sur le site, on affiche leur pseudo Mojang sans lien.
+const isUuid = (value: string) => /^[0-9a-f-]{32,36}$/i.test(value);
+const trainerIds = [...new Set(partyPokemons.map(pkm => pkm.original_trainer).filter(Boolean))];
+const trainerUuids = trainerIds.filter(isUuid);
+const trainerPlayers = trainerUuids.length === 0 ? [] : (await ApiFetcher.getAllRecords<PlayerType>(PLAYERS, {
+    filter: trainerUuids.map(id => `account_id = "${id}"`).join(" || "),
+    expand: 'platform',
+})).filter(player => isMinecraftPlayer(player) && player.playername.trim() !== "");
+
+const trainers = new Map<string, { name: string, href?: string }>();
+for (const id of trainerIds) {
+    const player = trainerPlayers.find(p => p.account_id === id);
+    if (player) trainers.set(id, { name: player.playername, href: playerPageHref(player) });
+    else trainers.set(id, { name: isUuid(id) ? await UUIDToPseudo(id) : id });
 }
 ---
 
@@ -64,16 +65,16 @@ try {
                                 <a
                                     href={
                                         "/serveurs/minecraft/" +
-                                        slugify(team.expand?.server?.name || "inconnu")
+                                        slugify(team.serverName || "inconnu")
                                     }
                                     class="server-link"
                                 >
-                                    {team.expand?.server?.name || "Serveur Inconnu"}
+                                    {team.serverName || "Serveur Inconnu"}
                                 </a>
                             </h3>
                             <div class="team-badges">
                                 <span class="badge-count">
-                                    {team.expand?.party?.length || 0} / 6
+                                    {team.party.length} / 6
                                 </span>
                             </div>
                         </div>
@@ -95,7 +96,7 @@ try {
 
                     <div class="pokemon-grid-container">
                         <div class="pokemon-grid">
-                            {(team.expand?.party || []).map(
+                            {team.party.map(
                                 async (pkm) => (
                                         <div
                                                 class={`pokemon-card ${pkm.is_shiny ? "is-shiny" : ""} ${
@@ -115,13 +116,13 @@ try {
                                                     <img
                                                             src={await showdownApiGetPkmArt(
                                                                 formatPokemonName(
-                                                                    pkm.pokemon_name,
+                                                                    pkm.species,
                                                                 ),
                                                                 pkm.form,
                                                                 pkm.is_shiny,
                                                             )}
                                                             alt={formatPokemonName(
-                                                                pkm.pokemon_name,
+                                                                pkm.species,
                                                             )}
                                                             class="pokemon-image floating-anim"
                                                             loading="lazy"
@@ -141,14 +142,14 @@ try {
                                                     <div class="name-container">
                                                         <strong class="pokemon-name">
                                                             {pkm.nickname
-                                                                ? fixEncoding(pkm.nickname)
+                                                                ? pkm.nickname
                                                                 : formatPokemonName(
-                                                                      pkm.pokemon_name,
+                                                                      pkm.species,
                                                                   )
                                                                       .charAt(0)
                                                                       .toUpperCase() +
                                                                   formatPokemonName(
-                                                                      pkm.pokemon_name,
+                                                                      pkm.species,
                                                                   )
                                                                       .slice(1)
                                                                       .toLowerCase()}
@@ -201,26 +202,23 @@ try {
                                                                     </span>
                                                                 </div>
                                                             )}
-                                                            {pkm.original_owner_uuid && (
+                                                            {pkm.original_trainer && (
                                                                 <div class="detail-pill do-pill">
                                                                     <span class="label">
                                                                         DO
                                                                     </span>
-                                                                    <a
-                                                                        class="value link"
-                                                                        href={
-                                                                            "/joueurs/minecraft/" +
-                                                                            slugify(
-                                                                                await UUIDToPseudo(
-                                                                                    pkm.original_owner_uuid,
-                                                                                ),
-                                                                            )
-                                                                        }
-                                                                    >
-                                                                        {await UUIDToPseudo(
-                                                                            pkm.original_owner_uuid,
-                                                                        )}
-                                                                    </a>
+                                                                    {trainers.get(pkm.original_trainer)?.href ? (
+                                                                        <a
+                                                                            class="value link"
+                                                                            href={trainers.get(pkm.original_trainer)?.href}
+                                                                        >
+                                                                            {trainers.get(pkm.original_trainer)?.name}
+                                                                        </a>
+                                                                    ) : (
+                                                                        <span class="value">
+                                                                            {trainers.get(pkm.original_trainer)?.name}
+                                                                        </span>
+                                                                    )}
                                                                 </div>
                                                             )}
                                                         </div>
