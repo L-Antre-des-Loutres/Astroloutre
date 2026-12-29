@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {fetchSkinDataUrl, MAX_SKIN_BYTES} from "./skinTexture.ts";
+import {fetchCapeDataUrl, fetchSkinDataUrl, MAX_SKIN_BYTES} from "./skinTexture.ts";
 
 function png(width: number, height: number, extraBytes = 0): Uint8Array {
     const bytes = new Uint8Array(24 + extraBytes);
@@ -83,4 +83,64 @@ test("passes_abort_signal", async (t) => {
     const {fetcher, inits} = fakeFetch({status: 200, body: png(64, 64)});
     await fetchSkinDataUrl(player, fetcher);
     assert.ok(inits[0]?.signal instanceof AbortSignal);
+});
+
+const UUID = "01234567-89ab-cdef-0123-456789abcdef";
+const PROFILE_URL = "https://sessionserver.mojang.com/session/minecraft/profile/0123456789abcdef0123456789abcdef";
+const capePlayer = {id: "p1", account_id: UUID, playername: "Steve"};
+
+function profile(textures: object): Response {
+    const value = Buffer.from(JSON.stringify({textures})).toString("base64");
+    return Response.json({properties: [{name: "textures", value}]});
+}
+
+// Répond selon l'URL demandée ; toute URL non prévue fait échouer l'appel
+function routedFetch(routes: Record<string, () => Response>) {
+    const calls: string[] = [];
+    const fetcher = (async (url: string | URL | Request) => {
+        calls.push(String(url));
+        const route = routes[String(url)];
+        if (!route) throw new Error(`URL inattendue ${url}`);
+        return route();
+    }) as typeof fetch;
+    return {fetcher, calls};
+}
+
+test("cape_returns_data_url_over_https", async () => {
+    const {fetcher, calls} = routedFetch({
+        [PROFILE_URL]: () => profile({CAPE: {url: "http://textures.minecraft.net/texture/abc"}}),
+        "https://textures.minecraft.net/texture/abc": () => new Response(png(64, 32) as BodyInit),
+    });
+    const result = await fetchCapeDataUrl(capePlayer, fetcher);
+    assert.ok(result?.startsWith("data:image/png;base64,"));
+    assert.equal(calls.length, 2);
+});
+
+test("cape_is_null_without_warning_when_player_has_none", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const noCape = routedFetch({[PROFILE_URL]: () => profile({SKIN: {url: "http://textures.minecraft.net/texture/s"}})});
+    assert.equal(await fetchCapeDataUrl(capePlayer, noCape.fetcher), null);
+    const unknown = routedFetch({[PROFILE_URL]: () => new Response(null, {status: 204})});
+    assert.equal(await fetchCapeDataUrl(capePlayer, unknown.fetcher), null);
+    assert.equal(warn.mock.callCount(), 0);
+});
+
+test("cape_skips_invalid_uuid", async () => {
+    const {fetcher, calls} = routedFetch({});
+    assert.equal(await fetchCapeDataUrl({...capePlayer, account_id: "76561198000000000"}, fetcher), null);
+    assert.equal(calls.length, 0);
+});
+
+test("cape_returns_null_when_rate_limited", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const {fetcher} = routedFetch({[PROFILE_URL]: () => new Response("", {status: 429})});
+    assert.equal(await fetchCapeDataUrl(capePlayer, fetcher), null);
+    assert.equal(warn.mock.callCount(), 1);
+});
+
+test("cape_rejects_unexpected_host", async (t) => {
+    t.mock.method(console, "warn", () => {});
+    const {fetcher, calls} = routedFetch({[PROFILE_URL]: () => profile({CAPE: {url: "http://example.com/abc"}})});
+    assert.equal(await fetchCapeDataUrl(capePlayer, fetcher), null);
+    assert.equal(calls.length, 1);
 });
